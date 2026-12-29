@@ -818,6 +818,10 @@ local function health_report(command)
   with_tied_lastused(function()
     vim.cmd('silent ' .. command)
   end)
+  -- Neovim 0.13 fills the report buffer after the command returns.
+  vim.wait(3000, function()
+    return vim.fn.search('nearest-test detection', 'nw') > 0
+  end, 10)
   return table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), '\n')
 end
 
