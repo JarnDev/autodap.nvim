@@ -248,6 +248,72 @@ check(
 )
 check('pytest: interpreter from project venv', pt ~= nil and pt.pythonPath:find('.venv/bin/python', 1, true) ~= nil, pt and pt.pythonPath)
 
+-- DJANGO: no pytest-django in the environment, so manage.py runs the tests.
+print('[django]')
+local function pcfg_plain()
+  vim.cmd('new ' .. fx .. '/python/src/main.py')
+  vim.bo.filetype = 'python'
+  local configs = autodap.configs_for_buf(0)
+  vim.cmd('close')
+  return configs
+end
+local dj = fx .. '/django-proj'
+vim.cmd.edit(dj .. '/shop/tests.py')
+vim.bo.filetype = 'python'
+vim.fn.search('def test_total')
+local dt = testmod.config(0)
+check('django: runs manage.py', dt ~= nil and dt.program == dj .. '/manage.py', dt and dt.program)
+check(
+  'django: dotted label, class not named Test*',
+  dt ~= nil and vim.deep_equal(dt.args, { 'test', 'shop.tests.OrderCase.test_total' }),
+  dt and vim.inspect(dt.args)
+)
+check('django: interpreter from project venv', dt ~= nil and dt.pythonPath == dj .. '/.venv/bin/python', dt and dt.pythonPath)
+vim.fn.search('^class OrderCase', 'b')
+local ds = testmod.config(0)
+check('django: cursor on the class runs the suite', ds ~= nil and ds.args[2] == 'shop.tests.OrderCase', ds and ds.args[2])
+local djcfg = autodap.configs_for_buf(0)
+check('django: runserver offered without the reloader', vim.tbl_contains((has(djcfg, 'runserver') or { args = {} }).args, '--noreload'))
+check('django: absent outside a Django project', has(pcfg_plain(), 'Django') == nil)
+
+-- A project can have a manage.py and still test with pytest.
+vim.cmd.edit(dj .. '/shop/test_plain.py')
+vim.bo.filetype = 'python'
+vim.fn.search('def test_plain')
+local dp = testmod.config(0)
+check(
+  'django: a test function outside a class runs through pytest',
+  dp ~= nil and dp.module == 'pytest' and dp.args[1] == 'shop/test_plain.py::test_plain',
+  dp and vim.inspect(dp.args)
+)
+vim.fn.search('def test_method')
+local dm = testmod.config(0)
+check('django: a method in the same file runs through manage.py', dm ~= nil and dm.args[1] == 'test', dm and vim.inspect(dm.args))
+local ini = dj .. '/pytest.ini'
+vim.fn.writefile({ '[pytest]' }, ini)
+local di = testmod.config(0)
+vim.fn.delete(ini)
+check('django: a project configuring pytest runs through pytest', di ~= nil and di.module == 'pytest', di and vim.inspect(di.args))
+vim.cmd.edit(dj .. '/shop/tests.py')
+vim.bo.filetype = 'python'
+
+print('[launch.json of another directory]')
+local lj = autodap.launch_json_configs(0)
+check('found from outside the project', #lj == 1, #lj)
+check('workspaceFolder is the project', lj[1] ~= nil and lj[1].program == dj .. '/manage.py', lj[1] and lj[1].program)
+check('cwd defaults to the project', lj[1] ~= nil and lj[1].cwd == dj, lj[1] and lj[1].cwd)
+local previous = vim.fn.getcwd()
+vim.cmd.cd(dj)
+check('left to nvim-dap inside the project', #autodap.launch_json_configs(0) == 0)
+vim.cmd.cd(previous)
+local dbg
+require('dap').adapters.debugpy(function(a) dbg = a end)
+local enriched
+dbg.enrich_config({ type = 'debugpy', request = 'launch', program = dj .. '/manage.py' }, function(c) enriched = c end)
+check('type debugpy gets the project interpreter', enriched.pythonPath == dj .. '/.venv/bin/python', enriched.pythonPath)
+dbg.enrich_config({ type = 'debugpy', request = 'launch', python = '/x/python' }, function(c) enriched = c end)
+check('an interpreter named in launch.json is kept', enriched.pythonPath == nil and enriched.python == '/x/python')
+
 -- :checkhealth opens its own tabpage, so the buffer it asks about lives in a
 -- window somewhere else. The nearest test must still be found from there.
 print('[test / buffer in another tabpage]')

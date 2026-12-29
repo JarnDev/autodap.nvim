@@ -48,7 +48,7 @@ and configurations on the fly.
   `tsx`/`ts-node` and virtualenvs resolve through hoisted layouts.
 - **Works on loose files too** — the project support is additive; a lone `.js`,
   `.py`, or `.c` with no project still gets a launch config.
-- **Debug the test under the cursor** — jest, vitest, and pytest; the test you
+- **Debug the test under the cursor** — jest, vitest, pytest, and Django; the test you
   are in is resolved with Treesitter (nested suites, decorators, parametrised
   titles) and run in the debugger, with a regex fallback when no parser is
   installed.
@@ -62,7 +62,7 @@ and configurations on the fly.
 | Language | Adapter | Discovered automatically |
 | --- | --- | --- |
 | Node / JS / TS | `js-debug-adapter` | every script in the nearest `package.json`; launch current file (TS runs on a local or global `tsx`/`ts-node`, else on plain `node` ≥ 22.18, which strips types natively); attach to a process |
-| Python | `debugpy` | launch current file (with/without args); interpreter from `VIRTUAL_ENV` or the nearest `.venv` walking up; attach on `127.0.0.1:5678` |
+| Python | `debugpy` | launch current file (with/without args); in a Django project, `runserver` and all tests through `manage.py`; interpreter from `VIRTUAL_ENV` or the nearest `.venv` walking up; attach on `127.0.0.1:5678` |
 | C / C++ | `codelldb` | executable targets from the CMake File API (bounded scan fallback); **auto-compiles a lone `.c`/`.cpp` with `-g`** when there is no build system |
 
 ## ⚡️ Requirements
@@ -140,7 +140,7 @@ require('autodap').setup({
   -- need { '--no-file-parallelism' } (or an older single-thread flag) for
   -- breakpoints to bind reliably.
   test = {
-    extra_args = { jest = {}, vitest = {}, pytest = {} },
+    extra_args = { jest = {}, vitest = {}, pytest = {}, django = {} },
   },
 })
 ```
@@ -175,8 +175,8 @@ so the debug build matches what your editor checks.
 
 ### Debug the test under the cursor
 
-Put the cursor in a test and run it in the debugger — jest, vitest, or pytest,
-detected from the project:
+Put the cursor in a test and run it in the debugger — jest, vitest, pytest, or
+Django's own runner, detected from the project:
 
 ```lua
 vim.keymap.set('n', '<leader>dt', function() require('autodap').debug_test() end)
@@ -186,6 +186,12 @@ It finds the innermost test the cursor is actually *inside* and launches just
 that one. The same entry also shows up at the top of the `<F5>` picker when
 you're in a test file. If breakpoints don't bind on a given framework version,
 add flags via `test.extra_args`.
+
+In a project with a `manage.py`, tests (`tests.py` included) run as
+`manage.py test app.tests.SomeTests.test_x`, unless the project uses pytest: it
+configures it (`pytest.ini`, `conftest.py`, `pyproject.toml`, …) or has
+`pytest-django` installed. Test functions outside a class always run through
+pytest, since Django's runner doesn't collect them.
 
 Resolution is Treesitter-based where a parser for the buffer's language is
 installed, which is what makes the awkward cases come out right:
@@ -207,6 +213,14 @@ Treesitter is **not** a dependency. With no parser installed, autodap falls back
 to the line-based regex scanner it has always used — `it`/`test`/`describe` for
 JS, `def test_*` and its enclosing `class` for pytest. `:checkhealth autodap`
 says which of the two your buffer gets.
+
+### launch.json
+
+nvim-dap reads `.vscode/launch.json` from the working directory. autodap also
+offers the one in the current file's project when Neovim was opened somewhere
+else, with `${workspaceFolder}` pointing at that project. Python entries work with
+either `"type": "debugpy"` or `"python"`, and run on the project's virtualenv when
+they don't name an interpreter.
 
 ### Commands
 

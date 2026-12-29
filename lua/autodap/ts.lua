@@ -245,7 +245,9 @@ local function py_range(node)
   return node:range()
 end
 
-local function py_matches(bufnr, root, lang)
+-- `any_class` drops pytest's `Test*` rule: unittest (and so Django) collects
+-- every TestCase subclass, whatever it is called.
+local function py_matches(bufnr, root, lang, any_class)
   local out = {}
   local ran = each_match(bufnr, root, lang, PY_QUERY, function(caps)
     if not (caps.name and caps.def) then
@@ -253,7 +255,7 @@ local function py_matches(bufnr, root, lang)
     end
     local name = vim.treesitter.get_node_text(caps.name, bufnr)
     local is_class = caps.def:type() == 'class_definition'
-    local wanted = is_class and name:match('^Test') or (not is_class and name:match('^test'))
+    local wanted = is_class and (any_class or name:match('^Test')) or (not is_class and name:match('^test'))
     if not wanted or not py_collectable(caps.def) then
       return
     end
@@ -401,7 +403,9 @@ end
 -- Python hits carry `suffix` — the pytest node-id tail `Class::Nested::test_x`.
 -- JS hits carry `title` (display) and `path` (a list of title part-lists,
 -- outermost suite first) so the caller can build the runner's `-t` regex.
-function M.nearest(bufnr, cursor_row, cursor_col)
+--
+-- `opts.any_class` (Python): accept classes not named `Test*`.
+function M.nearest(bufnr, cursor_row, cursor_col, opts)
   local parser = parser_for(bufnr)
   if not parser then
     return nil, nil
@@ -417,7 +421,7 @@ function M.nearest(bufnr, cursor_row, cursor_col)
   end
   local root = trees[1]:root()
 
-  local matches = (resolver == 'python' and py_matches or js_matches)(bufnr, root, lang)
+  local matches = (resolver == 'python' and py_matches or js_matches)(bufnr, root, lang, opts and opts.any_class)
   if not matches then
     return nil, nil -- the query did not compile against this parser
   end

@@ -24,7 +24,7 @@ M.defaults = {
   -- command, per framework — an escape hatch for version-specific flags (e.g.
   -- vitest single-thread flags for reliable breakpoints).
   test = {
-    extra_args = { jest = {}, vitest = {}, pytest = {} },
+    extra_args = { jest = {}, vitest = {}, pytest = {}, django = {} },
   },
 }
 
@@ -133,6 +133,54 @@ local function adapter_ready(lang)
   return false
 end
 
+-- nvim-dap reads .vscode/launch.json from the working directory only. When Neovim
+-- was opened above (or outside) the project, offer the one of the file's own
+-- project, with ${workspaceFolder} meaning that project, as in VS Code.
+function M.launch_json_configs(bufnr)
+  local name = vim.api.nvim_buf_get_name(bufnr)
+  local lang = detect.lang_for_buf(bufnr)
+  if name == '' or not lang or not enabled(lang) then
+    return {}
+  end
+  local root = detect.lang_root(lang, vim.fs.dirname(name))
+  local path = root .. '/.vscode/launch.json'
+  if vim.fn.filereadable(path) == 0 or vim.uv.fs_realpath(root) == vim.uv.fs_realpath(vim.fn.getcwd()) then
+    return {}
+  end
+  local ok, configs = pcall(require('dap.ext.vscode').getconfigs, path)
+  if not ok then
+    vim.notify_once(('[autodap] cannot read %s:\n%s'):format(path, configs), vim.log.levels.WARN)
+    return {}
+  end
+
+  local function expand(value)
+    if type(value) == 'string' then
+      local base = vim.fs.basename(root)
+      value = value:gsub('%${workspaceFolder}', function() return root end)
+      return (value:gsub('%${workspaceFolderBasename}', function() return base end))
+    elseif type(value) == 'table' then
+      return vim.tbl_map(expand, value)
+    end
+    return value
+  end
+  return vim.tbl_map(function(config)
+    local expanded = expand(config)
+    expanded.cwd = expanded.cwd or root
+    -- nvim-dap hangs the ${input:...} prompts on __call
+    local mt = getmetatable(config)
+    if mt and mt.__call then
+      setmetatable(expanded, {
+        __call = function()
+          local resolved = expand(config())
+          resolved.cwd = resolved.cwd or root
+          return resolved
+        end,
+      })
+    end
+    return expanded
+  end, configs)
+end
+
 function M.setup(opts)
   M.config = vim.tbl_deep_extend('force', vim.deepcopy(M.defaults), opts or {})
   local ok, dap = pcall(require, 'dap')
@@ -146,6 +194,9 @@ function M.setup(opts)
   -- compose with launch.json and any user-defined configs instead of clobbering.
   dap.providers.configs['autodap'] = function(bufnr)
     return M.configs_for_buf(bufnr)
+  end
+  dap.providers.configs['autodap.launch_json'] = function(bufnr)
+    return M.launch_json_configs(bufnr)
   end
 end
 
@@ -171,7 +222,7 @@ function M.continue()
   dap.continue()
 end
 
--- Debug the test under the cursor directly (jest / vitest / pytest), bypassing
+-- Debug the test under the cursor directly (jest / vitest / pytest / Django), bypassing
 -- the config picker. Map this to e.g. <leader>dt.
 function M.debug_test()
   local ok, dap = pcall(require, 'dap')
