@@ -1,5 +1,5 @@
 -- Debug the test under the cursor: framework detection, nearest-test extraction,
--- and dap config generation for jest / vitest / pytest.
+-- and dap config generation for jest / vitest / pytest / Django's test runner.
 local M = {}
 local util = require('autodap.util')
 
@@ -14,6 +14,11 @@ end
 local function is_py_test_file(name)
   local base = vim.fn.fnamemodify(name, ':t')
   return base:match('^test_.*%.py$') ~= nil or base:match('_test%.py$') ~= nil
+end
+
+-- Django's default pattern is `test*.py`, and `startapp` creates `tests.py`.
+local function is_django_test_file(name)
+  return vim.fn.fnamemodify(name, ':t'):match('^test.*%.py$') ~= nil
 end
 
 -- ---- node module resolution (hoist-aware) -----------------------------------
@@ -57,7 +62,44 @@ local function has_config(root, patterns)
   return false
 end
 
--- Returns 'jest' | 'vitest' | 'pytest' | nil. For JS, the installed module
+-- Whether `root` itself configures pytest.
+local function configures_pytest(root)
+  if util.is_file(root .. '/pytest.ini') or util.is_file(root .. '/conftest.py') then
+    return true
+  end
+  local sections = {
+    ['pyproject.toml'] = '[tool.pytest',
+    ['setup.cfg'] = '[tool:pytest]',
+    ['tox.ini'] = '[pytest]',
+  }
+  for file, section in pairs(sections) do
+    if util.is_file(root .. '/' .. file) then
+      for _, line in ipairs(vim.fn.readfile(root .. '/' .. file)) do
+        if vim.startswith(line, section) then
+          return true
+        end
+      end
+    end
+  end
+  return false
+end
+
+-- 'pytest' | 'django' | nil, plus the directory holding manage.py for Django. A
+-- Django project counts as pytest when it configures it or has pytest-django.
+local function py_framework(name, root)
+  local python = require('autodap.adapters.python')
+  local manage = python.django_root(vim.fs.dirname(name))
+  if manage and is_django_test_file(name) then
+    local py = python.resolve_python(root, require('autodap').config)
+    if configures_pytest(root) or configures_pytest(manage) or python.has_package(py, 'pytest_django') then
+      return 'pytest'
+    end
+    return 'django', manage
+  end
+  return is_py_test_file(name) and 'pytest' or nil
+end
+
+-- Returns 'jest' | 'vitest' | 'pytest' | 'django' | nil. For JS, the installed module
 -- (resolved upward, so hoisted workspaces count) is the most reliable signal,
 -- then package.json deps, then a config file.
 function M.framework(bufnr, root)
@@ -66,7 +108,7 @@ function M.framework(bufnr, root)
   local name = vim.api.nvim_buf_get_name(bufnr)
 
   if ft == 'python' then
-    return is_py_test_file(name) and 'pytest' or nil
+    return (py_framework(name, root))
   end
 
   if ft:match('^javascript') or ft:match('^typescript') then
@@ -148,8 +190,8 @@ end
 -- Treesitter first; the regex scanner only when the buffer's language has no
 -- parser. autodap.ts returns a language exactly when it was able to look, which
 -- is what distinguishes "no test here" from "cannot tell".
-local function nearest(bufnr, ft, cursor_row, cursor_col)
-  local near, lang = require('autodap.ts').nearest(bufnr, cursor_row, cursor_col)
+local function nearest(bufnr, ft, cursor_row, cursor_col, opts)
+  local near, lang = require('autodap.ts').nearest(bufnr, cursor_row, cursor_col, opts)
   if lang then
     return near
   end
@@ -250,14 +292,27 @@ function M.config(bufnr)
   end
 
   if ft == 'python' then
-    if not is_py_test_file(file) then
+    local root = detect.lang_root('python', vim.fs.dirname(file))
+    local fw, manage = py_framework(file, root)
+    if not fw then
       return nil
     end
-    local near = nearest(bufnr, ft, cursor_row, cursor_col)
+    local near = nearest(bufnr, ft, cursor_row, cursor_col, { any_class = fw == 'django' })
     if not near then
       return nil
     end
-    local root = detect.lang_root('python', vim.fs.dirname(file))
+    -- Django's runner only collects classes; a bare `def test_x` is pytest's.
+    if fw == 'django' and (near.kind == 'suite' or near.suffix:find('::', 1, true)) then
+      -- `manage.py test` takes a dotted path: app.tests.SomeTests.test_x
+      local module = util.relpath(manage, file):gsub('%.py$', ''):gsub('/', '.')
+      local cfg = require('autodap.adapters.python').django_config(
+        manage,
+        (near.kind == 'suite' and 'Debug suite: ' or 'Debug test: ') .. near.suffix,
+        { 'test', module .. '.' .. near.suffix:gsub('::', '.') }
+      )
+      vim.list_extend(cfg.args, extra_args('django'))
+      return cfg
+    end
     local args = { util.relpath(root, file) .. '::' .. near.suffix }
     vim.list_extend(args, extra_args('pytest'))
     return {

@@ -7,6 +7,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- Django: the test under the cursor runs through `manage.py test` (`tests.py` and
+  classes not named `Test*` included) unless the project configures pytest or has
+  `pytest-django`, and the picker offers `runserver` and all tests.
+- The `launch.json` of the current file's project is offered when Neovim was
+  opened in another directory.
 - Nearest-test detection is Treesitter-based wherever a parser for the buffer's
   language is installed: the test resolved is the innermost one the cursor is
   actually inside — by row *and* column, so a collapsed
@@ -45,6 +50,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   blank lines inside code blocks.
 
 ### Fixed
+- `launch.json` entries with `"type": "debugpy"` no longer fail with "missing
+  adapter", and Python entries naming no interpreter use the project's virtualenv
+  instead of debugpy's own.
 - Debugging TypeScript through a distro-packaged runner (Debian/Ubuntu
   `ts-node` in `/usr/share/nodejs`, picked from `PATH` when the project has no
   tsx/ts-node) no longer floods the output with `Could not read source map ...
